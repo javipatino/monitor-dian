@@ -673,7 +673,7 @@ def agendar(page) -> str:
             btn, data = boton_avance(page)
             forzar_opcion = sin_cambio > 0
             if btn and not forzar_opcion:
-                log(f"paso {paso}: botón «{btn['text'][:40]}»")
+                log(f"paso {paso}: botón de avance")
                 page.locator(f'[data-mc="{btn["id"]}"]').first.click()
             else:
                 ops = opciones_de_pagina(data)
@@ -698,7 +698,7 @@ def agendar(page) -> str:
                                          "estaba abierta. La uso en la próxima apertura.")
                         continue
                     elegido = ops[i]
-                log(f"paso {paso}: opción «{elegido['text'][:40]}»")
+                log(f"paso {paso}: elegí una opción")
                 page.locator(f'[data-mc="{elegido["id"]}"]').first.click()
             esperar(page)
 
