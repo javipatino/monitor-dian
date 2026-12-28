@@ -9,6 +9,8 @@ Variables de entorno (en GitHub: Settings > Secrets and variables > Actions):
   TELEGRAM_CHAT_ID  chat ids separados por coma. El primero (tú) recibe todo;
                     los demás solo reciben la alerta de ABIERTO.
   HEADLESS=0        (opcional, solo local) para ver el navegador
+  DIAN_*            datos para agendar la cita solo (ver agendar.py). Sin
+                    DIAN_DOC_NUMERO el bot solo avisa, como antes.
 
 Uso:
   python monitor_dian.py          -> revisa una vez
@@ -16,6 +18,7 @@ Uso:
 
 Avisos:
   - abierto  -> alerta con sonido + captura (en cada revisión mientras siga abierto)
+                y, si está configurado, intenta agendar la cita (agendar.py)
   - error    -> un solo aviso hasta que vuelva a funcionar
   - cada 6 h (00, 06, 12, 18 hora Bogotá) -> resumen silencioso: corridas,
                 cerrado/abierto/error (solo al primer chat id)
@@ -32,6 +35,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
+
+import agendar
 
 URL = "https://agendamiento.dian.gov.co/"
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
@@ -104,7 +109,22 @@ def popup_visible(page, timeout=30000) -> bool:
         return False
 
 
-def revisar() -> str:
+def avisar_abierto():
+    aviso = "🚨🟢 DEVOLUCIONES ABIERTAS 🟢🚨\nhttps://agendamiento.dian.gov.co/"
+    for cid in CHAT_IDS:
+        try:
+            if SHOT.exists():
+                tg_photo(SHOT, aviso, chat_id=cid)
+            else:
+                tg_text(aviso, chat_id=cid)
+        except Exception as e:
+            print(f"no se pudo avisar a {cid}: {e}")
+
+
+def revisar(al_abrir=None) -> str:
+    """Devuelve 'cerrado' o 'abierto'. Si está abierto y se pasa al_abrir, lo
+    llama con la página todavía abierta (para avisar y agendar)."""
+    capturado = False
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=HEADLESS)
         page = browser.new_page(locale="es-CO", viewport={"width": 1280, "height": 900})
@@ -125,12 +145,21 @@ def revisar() -> str:
             # Devoluciones
             click_css(page, ".btnCategoria", has_text="Devoluciones")
 
-            return "cerrado" if popup_visible(page) else "abierto"
-        finally:
-            try:
+            if popup_visible(page):
+                return "cerrado"
+            if al_abrir:
+                # Captura ANTES de llenar nada: dian.png se sube como artefacto
+                # (público en este repo), así que no puede tener datos personales.
                 page.screenshot(path=str(SHOT), full_page=True)
-            except Exception:
-                pass
+                capturado = True
+                al_abrir(page)
+            return "abierto"
+        finally:
+            if not capturado:
+                try:
+                    page.screenshot(path=str(SHOT), full_page=True)
+                except Exception:
+                    pass
             browser.close()
 
 
@@ -207,13 +236,30 @@ def main():
     # Primero cierra el bloque anterior (si cambió), luego cuenta esta corrida
     reporte_si_toca(state, now)
 
+    # Guarda tus respuestas al bot antes de que Telegram las descarte (24 h)
+    try:
+        agendar.revisar_mensajes()
+    except Exception as e:
+        print(f"no se pudieron leer los mensajes de Telegram: {type(e).__name__}")
+
+    fallo_agenda = []
+
+    def al_abrir(page):
+        avisar_abierto()  # el aviso de siempre, con sonido, antes de cualquier otra cosa
+        if not agendar.habilitado():
+            return
+        try:
+            print(f"[{ahora}] agendamiento: {agendar.agendar(page)}")
+        except Exception as e:
+            fallo_agenda.append(type(e).__name__)
+
     try:
         resultado = revisar()
         if resultado == "abierto":
             # Doble verificación: evita falsos positivos cuando la página está lenta
             if SHOT.exists():
                 shutil.copy(SHOT, BASE / "dian_sospechoso.png")
-            resultado = revisar()
+            resultado = revisar(al_abrir=al_abrir)
             if resultado != "abierto":
                 print(f"[{ahora}] falso positivo descartado (ver dian_sospechoso.png)")
     except Exception as e:
@@ -226,22 +272,15 @@ def main():
                 print(f"no se pudo avisar el error: {e2}")
         registrar(state, "error", now)
         save_state(state)
-        return  # salida 0: así GitHub no te manda un correo por cada fallo
+        sys.exit(1)  # la corrida queda en rojo en Actions (el aviso por Telegram sigue siendo uno solo)
 
     print(f"[{ahora}] {resultado}")
     registrar(state, resultado, now)
     save_state(state)
 
-    if resultado == "abierto":
-        aviso = "🚨🟢 DEVOLUCIONES ABIERTAS 🟢🚨\nhttps://agendamiento.dian.gov.co/"
-        for cid in CHAT_IDS:
-            try:
-                if SHOT.exists():
-                    tg_photo(SHOT, aviso, chat_id=cid)
-                else:
-                    tg_text(aviso, chat_id=cid)
-            except Exception as e:
-                print(f"no se pudo avisar a {cid}: {e}")
+    if fallo_agenda:
+        print(f"[{ahora}] el agendamiento falló: {fallo_agenda[0]} (detalle enviado por Telegram)")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

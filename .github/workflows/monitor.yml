@@ -17,7 +17,7 @@ concurrency:
 jobs:
   revisar:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25   # si abre, el agendamiento puede tardar hasta ~15 min
     steps:
       - uses: actions/checkout@v4
 
@@ -45,10 +45,24 @@ jobs:
           key: estado-${{ github.run_id }}
           restore-keys: estado-
 
+      - name: Recuperar respuestas para agendar (cifradas)
+        uses: actions/cache/restore@v4
+        with:
+          path: agenda_dian.enc
+          key: agenda-${{ github.run_id }}
+          restore-keys: agenda-
+
       - name: Revisar DIAN
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Datos para agendar la cita (ver agendar.py). Sin DIAN_DOC_NUMERO solo avisa.
+          DIAN_DOC_TIPO: ${{ secrets.DIAN_DOC_TIPO }}
+          DIAN_DOC_NUMERO: ${{ secrets.DIAN_DOC_NUMERO }}
+          DIAN_NOMBRES: ${{ secrets.DIAN_NOMBRES }}
+          DIAN_APELLIDOS: ${{ secrets.DIAN_APELLIDOS }}
+          DIAN_CORREO: ${{ secrets.DIAN_CORREO }}
+          DIAN_CELULAR: ${{ secrets.DIAN_CELULAR }}
         run: python monitor_dian.py ${{ inputs.test && '--test' || '' }}
 
       - name: Guardar estado
@@ -58,6 +72,15 @@ jobs:
           path: estado_dian.json
           key: estado-${{ github.run_id }}
 
+      - name: Guardar respuestas para agendar (cifradas)
+        if: always() && hashFiles('agenda_dian.enc') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: agenda_dian.enc
+          key: agenda-${{ github.run_id }}
+
+      # Solo dian.png / dian_sospechoso.png, tomadas antes de llenar el formulario.
+      # Los pantallazos del formulario (con tus datos) van solo a Telegram.
       - name: Guardar capturas
         if: always()
         uses: actions/upload-artifact@v4
