@@ -4,6 +4,7 @@ Revisa cada 10 minutos si hay citas de **Videoatención > Devoluciones** (person
 
 - **Abierto** → alerta con sonido y captura.
 - **Error** → un aviso (no se repite hasta que se arregle).
+- **Mantenimiento** → si la DIAN muestra su página "EN MANTENIMIENTO", la corrida queda en verde y avisa solo al entrar y al salir.
 - **Cada 6 h** (00, 06, 12, 18 hora Bogotá) → resumen silencioso con cuántas veces corrió y los resultados.
 
 Corre en GitHub Actions. Necesita dos secrets en *Settings → Secrets and variables → Actions*: `TELEGRAM_TOKEN` y `TELEGRAM_CHAT_ID`.

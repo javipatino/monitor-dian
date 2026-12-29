@@ -23,6 +23,8 @@ Avisos:
   - cada 6 h (00, 06, 12, 18 hora Bogotá) -> resumen silencioso: corridas,
                 cerrado/abierto/error (solo al primer chat id)
   - cerrado  -> no avisa (va en el resumen)
+  - mantenimiento -> si la DIAN muestra su página "EN MANTENIMIENTO", la corrida
+                termina en verde y avisa solo al entrar y al salir del mantenimiento
 """
 import os
 import re
@@ -50,6 +52,7 @@ STATE_FILE = BASE / "estado_dian.json"
 SHOT = BASE / "dian.png"
 
 NO_HAY = re.compile(r"No se encontraron especialidades", re.I)
+MANTENIMIENTO = re.compile(r"en mantenimiento", re.I)
 
 
 # ---------------- Telegram ----------------
@@ -121,6 +124,16 @@ def avisar_abierto():
             print(f"no se pudo avisar a {cid}: {e}")
 
 
+def en_mantenimiento(page) -> bool:
+    if "mantenimiento" in page.url.lower():
+        return True
+    try:
+        return page.get_by_text(MANTENIMIENTO).filter(visible=True).count() > 0 and \
+            page.locator('[nombre="btnSolicitarCita"]').filter(visible=True).count() == 0
+    except Exception:
+        return False
+
+
 def revisar(al_abrir=None) -> str:
     """Devuelve 'cerrado' o 'abierto'. Si está abierto y se pasa al_abrir, lo
     llama con la página todavía abierta (para avisar y agendar)."""
@@ -131,8 +144,13 @@ def revisar(al_abrir=None) -> str:
         try:
             page.goto(URL, wait_until="domcontentloaded", timeout=60000)
 
-            # Pantalla inicial (tras ~10 s de carga): "Agendar cita"
-            click_css(page, '[nombre="btnSolicitarCita"]', timeout=60000)
+            # Pantalla inicial (tras ~10 s de carga): "Agendar cita", o la página
+            # de mantenimiento de la DIAN (redirige a otro dominio)
+            inicio = page.locator('[nombre="btnSolicitarCita"]').or_(page.get_by_text(MANTENIMIENTO))
+            inicio.filter(visible=True).first.wait_for(state="visible", timeout=60000)
+            if en_mantenimiento(page):
+                return "mantenimiento"
+            click_css(page, '[nombre="btnSolicitarCita"]', timeout=30000)
             # Persona Natural
             click_css(page, '.btnTipoPersona[llave="1"]')
             # Videoatención
@@ -174,7 +192,7 @@ def bloque_de(now: datetime.datetime) -> str:
 
 
 def stats_vacias() -> dict:
-    return {"total": 0, "cerrado": 0, "abierto": 0, "error": 0, "ultima": ""}
+    return {"total": 0, "cerrado": 0, "abierto": 0, "error": 0, "mantenimiento": 0, "ultima": ""}
 
 
 def reporte_si_toca(state: dict, now: datetime.datetime):
@@ -195,6 +213,7 @@ def reporte_si_toca(state: dict, now: datetime.datetime):
         f"🔴 cerrado: {st['cerrado']}\n"
         f"🟢 abierto: {st['abierto']}\n"
         f"⚠️ error: {st['error']}\n"
+        f"🛠️ mantenimiento: {st.get('mantenimiento', 0)}\n"
         f"Última: {st['ultima'] or '—'}"
     )
     try:
@@ -211,6 +230,25 @@ def registrar(state: dict, resultado: str, now: datetime.datetime):
     st[resultado] = st.get(resultado, 0) + 1
     st["ultima"] = f"{now:%H:%M} {resultado}"
     state["estado"] = resultado
+
+
+def avisar_mantenimiento(state: dict, resultado: str):
+    """Un aviso al entrar en mantenimiento y otro al salir (cuando una revisión
+    vuelve a funcionar). El estado vive en estado_dian.json, entre corridas."""
+    if resultado == "mantenimiento" and not state.get("mantenimiento"):
+        try:
+            tg_text("🛠️ La página de agendamiento de la DIAN está en mantenimiento. "
+                    "Sigo revisando y te aviso cuando vuelva.", silencioso=True)
+            state["mantenimiento"] = True
+        except Exception as e:
+            print(f"no se pudo avisar el mantenimiento: {e}")  # se reintenta en la próxima corrida
+    elif resultado in ("cerrado", "abierto") and state.get("mantenimiento"):
+        try:
+            tg_text("✅ La página de agendamiento de la DIAN salió de mantenimiento. "
+                    "El monitor vuelve a revisar normalmente.")
+            state["mantenimiento"] = False
+        except Exception as e:
+            print(f"no se pudo avisar el fin del mantenimiento: {e}")
 
 
 # ---------------- Main ----------------
@@ -275,6 +313,7 @@ def main():
         sys.exit(1)  # la corrida queda en rojo en Actions (el aviso por Telegram sigue siendo uno solo)
 
     print(f"[{ahora}] {resultado}")
+    avisar_mantenimiento(state, resultado)
     registrar(state, resultado, now)
     save_state(state)
 
