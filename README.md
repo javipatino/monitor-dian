@@ -3,7 +3,7 @@
 Revisa cada 10 minutos si hay citas de **Videoatención > Devoluciones** (persona natural) en https://agendamiento.dian.gov.co/ y avisa por Telegram.
 
 - **Abierto** → alerta con sonido y captura.
-- **Error** → un aviso (no se repite hasta que se arregle).
+- **Error** → un aviso con sonido al empezar la falla y otro cuando vuelve a funcionar. La corrida queda en verde igual, para que GitHub no mande correos.
 - **Mantenimiento** → si la DIAN muestra su página "EN MANTENIMIENTO", la corrida queda en verde y avisa solo al entrar y al salir.
 - **Cada 6 h** (00, 06, 12, 18 hora Bogotá) → resumen silencioso con cuántas veces corrió y los resultados.
 
@@ -32,6 +32,6 @@ Cómo funciona:
 - Tus datos y respuestas no se imprimen en los logs ni se guardan en el repo (es público). Las respuestas se guardan cifradas en el cache de Actions; los pantallazos del formulario van solo a tu Telegram.
 - Para apagarlo sin borrar secrets: crea la variable `DIAN_AGENDAR=0` en el workflow.
 
-Si una revisión falla, la corrida queda en rojo en Actions (el aviso por Telegram sigue siendo uno solo).
+Si una revisión falla, la corrida queda en verde y el aviso llega por Telegram (uno al empezar la falla y otro al recuperarse).
 
 Nota: GitHub desactiva los workflows programados de repos públicos tras 60 días sin actividad; si pasa, vuelve a activarlo en la pestaña Actions.

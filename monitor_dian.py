@@ -19,7 +19,9 @@ Uso:
 Avisos:
   - abierto  -> alerta con sonido + captura (en cada revisión mientras siga abierto)
                 y, si está configurado, intenta agendar la cita (agendar.py)
-  - error    -> un solo aviso hasta que vuelva a funcionar
+  - error    -> un aviso con sonido al empezar la falla y otro cuando vuelve a
+                funcionar. La corrida termina en verde igual, para que GitHub no
+                mande correos: Telegram es la señal de fallas.
   - cada 6 h (00, 06, 12, 18 hora Bogotá) -> resumen silencioso: corridas,
                 cerrado/abierto/error (solo al primer chat id)
   - cerrado  -> no avisa (va en el resumen)
@@ -251,11 +253,34 @@ def avisar_mantenimiento(state: dict, resultado: str):
             print(f"no se pudo avisar el fin del mantenimiento: {e}")
 
 
+def avisar_falla(state: dict, detalle: str):
+    """Un aviso con sonido al empezar una falla real (no mantenimiento). No se
+    repite hasta que el monitor vuelva a funcionar."""
+    if state.get("falla"):
+        return
+    try:
+        tg_text(f"⚠️ El monitor DIAN está fallando y no puede revisar las citas.\n{detalle}\n"
+                "Te aviso cuando vuelva a funcionar.")
+        state["falla"] = True
+    except Exception as e:
+        print(f"no se pudo avisar el error: {e}")  # se reintenta en la próxima corrida
+
+
+def avisar_recuperacion(state: dict):
+    if not state.get("falla"):
+        return
+    try:
+        tg_text("✅ El monitor DIAN volvió a funcionar.")
+        state["falla"] = False
+    except Exception as e:
+        print(f"no se pudo avisar la recuperación: {e}")
+
+
 # ---------------- Main ----------------
 def main():
     if not TOKEN or not CHAT_ID:
         print("Faltan TELEGRAM_TOKEN / TELEGRAM_CHAT_ID (configúralos como secrets).")
-        sys.exit(1)
+        return  # sin token no hay cómo avisar; verde para no generar correos
 
     if "--test" in sys.argv:
         for cid in CHAT_IDS:
@@ -269,7 +294,6 @@ def main():
     now = datetime.datetime.now(TZ)
     ahora = now.strftime("%Y-%m-%d %H:%M:%S")
     state = load_state()
-    previo = state.get("estado")
 
     # Primero cierra el bloque anterior (si cambió), luego cuenta esta corrida
     reporte_si_toca(state, now)
@@ -302,25 +326,30 @@ def main():
                 print(f"[{ahora}] falso positivo descartado (ver dian_sospechoso.png)")
     except Exception as e:
         print(f"[{ahora}] ERROR: {e}")
-        # Avisa del error solo una vez seguida
-        if previo != "error":
-            try:
-                tg_text(f"⚠️ Monitor DIAN falló (revisar selectores/página): {type(e).__name__}: {str(e)[:500]}")
-            except Exception as e2:
-                print(f"no se pudo avisar el error: {e2}")
+        avisar_falla(state, f"{type(e).__name__}: {str(e)[:500]}")
         registrar(state, "error", now)
         save_state(state)
-        sys.exit(1)  # la corrida queda en rojo en Actions (el aviso por Telegram sigue siendo uno solo)
+        return  # verde a propósito: la falla ya se avisó por Telegram
 
     print(f"[{ahora}] {resultado}")
     avisar_mantenimiento(state, resultado)
+    avisar_recuperacion(state)
     registrar(state, resultado, now)
     save_state(state)
 
     if fallo_agenda:
+        # agendar.py ya te avisó por Telegram con el detalle
         print(f"[{ahora}] el agendamiento falló: {fallo_agenda[0]} (detalle enviado por Telegram)")
-        sys.exit(1)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # cualquier error inesperado: aviso por Telegram, corrida en verde
+        print(f"ERROR inesperado: {type(e).__name__}")
+        try:
+            st = load_state()
+            avisar_falla(st, f"{type(e).__name__}: {str(e)[:500]}")
+            save_state(st)
+        except Exception:
+            pass
